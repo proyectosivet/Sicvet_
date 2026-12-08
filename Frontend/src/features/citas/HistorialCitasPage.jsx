@@ -14,12 +14,14 @@ import { useAuth } from '../../context/auth-context'
 import { api } from '../../lib/api'
 import { ROLES } from '../../lib/roles'
 
+// cristian: agregamos la opción 'Reprogramadas' para que coincida con la tarjeta del Dashboard
 const FILTROS_ESTADO = [
   { etiqueta: 'Todas', valor: 'Todas' },
   { etiqueta: 'Pendientes', valor: 'pendiente' },
   { etiqueta: 'Confirmadas', valor: 'confirmada' },
   { etiqueta: 'Completadas', valor: 'completada' },
   { etiqueta: 'Canceladas', valor: 'cancelada' },
+  { etiqueta: 'Reprogramadas', valor: 'reprogramada' },
 ]
 
 function etiquetaEstado(estado) {
@@ -59,7 +61,6 @@ function mapearCitaServidor(c) {
     fecha: c.fecha,
     hora: c.hora ? String(c.hora).slice(0, 5) : '09:00',
     estado: String(c.estado || 'pendiente').toLowerCase(),
-    // cristian: incluimos las notas/motivo guardados en el backend
     notas: c.notas || '',
   }
 }
@@ -101,8 +102,12 @@ function MisCitasCliente() {
     }
   }, [])
 
+  // cristian: incluimos 'reprogramada' dentro de las próximas citas activas del cliente
   const proximas = citas.filter(
-    (c) => c.estado === 'pendiente' || c.estado === 'confirmada',
+    (c) =>
+      c.estado === 'pendiente' ||
+      c.estado === 'confirmada' ||
+      c.estado === 'reprogramada',
   )
   const historial = citas.filter(
     (c) => c.estado === 'completada' || c.estado === 'cancelada',
@@ -123,8 +128,16 @@ function MisCitasCliente() {
         hora: nuevaHora,
       })
       const actualizada = respuesta.datos?.cita
-        ? mapearCitaServidor(respuesta.datos.cita)
-        : { ...citaReprogramar, fecha: nuevaFecha, hora: nuevaHora }
+        ? {
+            ...mapearCitaServidor(respuesta.datos.cita),
+            estado: 'reprogramada',
+          }
+        : {
+            ...citaReprogramar,
+            fecha: nuevaFecha,
+            hora: nuevaHora,
+            estado: 'reprogramada',
+          }
 
       setCitas((prev) =>
         prev.map((c) => (c.id === citaReprogramar.id ? actualizada : c)),
@@ -202,7 +215,6 @@ function MisCitasCliente() {
                 <p className="text-muted small mb-0">
                   <i className="bi bi-person me-1" /> {cita.personal}
                 </p>
-                {/* cristian: mostramos las notas en próximas citas si existen */}
                 {cita.notas && (
                   <p className="text-muted small mt-2 mb-0">
                     <i className="bi bi-chat-left-text me-1" />{' '}
@@ -264,7 +276,6 @@ function MisCitasCliente() {
                   <p className="text-muted small mb-0">
                     <i className="bi bi-person me-1" /> {cita.personal}
                   </p>
-                  {/* cristian: mostramos las notas en el historial del cliente si existen */}
                   {cita.notas && (
                     <p className="text-muted small mt-2 mb-0">
                       <i className="bi bi-chat-left-text me-1" />{' '}
@@ -353,14 +364,14 @@ function MisCitasCliente() {
 
 function HistorialPersonal({ rol }) {
   const navigate = useNavigate()
-  const [searchParams] = useSearchParams()
-  const estadoInicial = searchParams.get('estado') || 'Todas'
+  // cristian: leemos y actualizamos ?estado= directamente desde la URL sin useEffect
+  const [searchParams, setSearchParams] = useSearchParams()
+  const estadoFiltro = searchParams.get('estado') || 'Todas'
 
   const [citas, setCitas] = useState([])
   const [cargando, setCargando] = useState(true)
   const [busqueda, setBusqueda] = useState('')
   const [fecha, setFecha] = useState('')
-  const [estadoFiltro, setEstadoFiltro] = useState(estadoInicial)
 
   const puedeCrear = [ROLES.ADMINISTRADOR, ROLES.RECEPCIONISTA].includes(rol)
 
@@ -392,6 +403,15 @@ function HistorialPersonal({ rol }) {
     }
   }, [])
 
+  // cristian: actualiza el parámetro ?estado= en la URL al tocar cada pestaña
+  function cambiarFiltroEstado(nuevoEstado) {
+    if (nuevoEstado === 'Todas') {
+      setSearchParams({})
+    } else {
+      setSearchParams({ estado: nuevoEstado })
+    }
+  }
+
   const filtradas = citas.filter((c) => {
     if (
       estadoFiltro !== 'Todas' &&
@@ -407,7 +427,6 @@ function HistorialPersonal({ rol }) {
       c.mascotaDetalle.toLowerCase().includes(q) ||
       c.personal.toLowerCase().includes(q) ||
       c.servicio.toLowerCase().includes(q) ||
-      // cristian: permitimos buscar también por el texto de las notas
       c.notas.toLowerCase().includes(q)
     )
   })
@@ -457,7 +476,7 @@ function HistorialPersonal({ rol }) {
             <button
               key={f.valor}
               type="button"
-              onClick={() => setEstadoFiltro(f.valor)}
+              onClick={() => cambiarFiltroEstado(f.valor)}
               className={`btn rounded-pill px-3 py-1 border-0 small ${
                 estadoFiltro === f.valor
                   ? 'btn-primary shadow-sm fw-semibold'
@@ -507,7 +526,6 @@ function HistorialPersonal({ rol }) {
                       </td>
                       <td>{cita.personal}</td>
                       <td>
-                        {/* cristian: mostramos el servicio y debajo las notas si fueron registradas */}
                         <span>{cita.servicio}</span>
                         {cita.notas && (
                           <small className="text-muted d-block">
