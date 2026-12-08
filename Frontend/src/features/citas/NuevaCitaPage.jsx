@@ -1,18 +1,38 @@
 // ============================================================
 // PANTALLA PARA AGENDAR UNA NUEVA CITA
 // ============================================================
-// Formulario centrado con encabezado azul para elegir cliente,
-// mascota, servicio, profesional, fecha y hora. Al enviar, muestra
-// un aviso de "¡Cita asignada!".
+// Carga clientes, mascotas y servicios reales desde el servidor,
+// envía la reserva a POST /api/citas y redirige al historial.
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+// cristian: importamos useNavigate para ir al historial tras agendar
+import { useNavigate } from 'react-router-dom'
+import { toast } from 'sonner'
 import BootstrapModal from '../../components/ui/BootstrapModal'
 import { useAuth } from '../../context/auth-context'
+// cristian: importamos el cliente HTTP y la fecha de hoy para bloquear días pasados
+import { api } from '../../lib/api'
+import { fechaHoy } from '../../lib/formatters'
 import { ROLES } from '../../lib/roles'
+
+// cristian: IDs exactos de profesionales en Backend/src/data/usuarios.js
+const PROFESIONALES_BASE = [
+  { id: 3, nombre: 'Veterinario SICVET', especialidad: 'Veterinario' },
+  { id: 4, nombre: 'Peluquero SICVET', especialidad: 'Peluquero' },
+]
 
 export default function NuevaCitaPage() {
   const { usuario } = useAuth()
+  const navigate = useNavigate()
   const esCliente = usuario?.rol === ROLES.CLIENTE
+  const esAdmin = usuario?.rol === ROLES.ADMINISTRADOR
+
+  // cristian: listas reales cargadas desde el backend
+  const [clientes, setClientes] = useState([])
+  const [mascotas, setMascotas] = useState([])
+  const [servicios, setServicios] = useState([])
+  const [profesionales, setProfesionales] = useState(PROFESIONALES_BASE)
+  const [cargandoDatos, setCargandoDatos] = useState(true)
 
   const [cliente, setCliente] = useState('')
   const [mascota, setMascota] = useState('')
@@ -20,21 +40,121 @@ export default function NuevaCitaPage() {
   const [profesional, setProfesional] = useState('')
   const [fecha, setFecha] = useState('')
   const [hora, setHora] = useState('')
+  const [notas, setNotas] = useState('')
+  const [guardando, setGuardando] = useState(false)
   const [modalConfirmacion, setModalConfirmacion] = useState(false)
 
-  function manejarEnvio(evento) {
+  // cristian: cargamos clientes, mascotas y servicios reales al abrir la pantalla
+  useEffect(() => {
+    let activo = true
+
+    async function cargarCatalogos() {
+      try {
+        const peticiones = [api.get('/mascotas'), api.get('/servicios')]
+
+        if (!esCliente) {
+          peticiones.push(api.get('/clientes'))
+        }
+
+        if (esAdmin) {
+          peticiones.push(api.get('/usuarios'))
+        }
+
+        const resultados = await Promise.all(peticiones)
+
+        if (!activo) return
+
+        const listaMascotas = resultados[0].datos?.mascotas || []
+        const listaServicios = (resultados[1].datos?.servicios || []).filter(
+          (s) => s.activo !== false,
+        )
+
+        setMascotas(listaMascotas)
+        setServicios(listaServicios)
+
+        let indiceSiguiente = 2
+
+        if (!esCliente) {
+          const listaClientes = resultados[indiceSiguiente]?.datos?.clientes || []
+          setClientes(listaClientes)
+          indiceSiguiente += 1
+        }
+
+        if (esAdmin && resultados[indiceSiguiente]) {
+          const listaUsuarios = resultados[indiceSiguiente].datos?.usuarios || []
+          const profsActivos = listaUsuarios
+            .filter(
+              (u) =>
+                [ROLES.VETERINARIO, ROLES.PELUQUERO].includes(u.rol) &&
+                u.estado === 'activo',
+            )
+            .map((u) => ({
+              id: u.id,
+              nombre: u.nombre,
+              especialidad:
+                u.rol === ROLES.VETERINARIO ? 'Veterinario' : 'Peluquero',
+            }))
+
+          if (profsActivos.length > 0) {
+            setProfesionales(profsActivos)
+          }
+        }
+      } catch (error) {
+        if (activo) {
+          toast.error(
+            error.message || 'No se pudieron cargar los datos para la cita',
+          )
+        }
+      } finally {
+        if (activo) {
+          setCargandoDatos(false)
+        }
+      }
+    }
+
+    cargarCatalogos()
+
+    return () => {
+      activo = false
+    }
+  }, [esCliente, esAdmin])
+
+  // cristian: si es personal de clínica, filtramos solo las mascotas del cliente elegido
+  const mascotasDisponibles = esCliente
+    ? mascotas
+    : cliente
+      ? mascotas.filter((m) => Number(m.clienteId) === Number(cliente))
+      : []
+
+  // cristian: enviamos la cita real al backend mediante POST /api/citas
+  async function manejarEnvio(evento) {
     evento.preventDefault()
-    setModalConfirmacion(true)
+    setGuardando(true)
+
+    try {
+      const payload = {
+        ...(esCliente ? {} : { clienteId: Number(cliente) }),
+        mascotaId: Number(mascota),
+        servicioId: Number(servicio),
+        profesionalId: Number(profesional),
+        fecha,
+        hora,
+        notas,
+      }
+
+      await api.post('/citas', payload)
+      setModalConfirmacion(true)
+    } catch (error) {
+      toast.error(error.message || 'No se pudo agendar la cita')
+    } finally {
+      setGuardando(false)
+    }
   }
 
+  // cristian: al aceptar el modal redirigimos al historial para verificar la nueva cita
   function aceptarConfirmacion() {
     setModalConfirmacion(false)
-    setCliente('')
-    setMascota('')
-    setServicio('')
-    setProfesional('')
-    setFecha('')
-    setHora('')
+    navigate('/citas')
   }
 
   return (
@@ -59,24 +179,24 @@ export default function NuevaCitaPage() {
               <select
                 className="form-select border rounded-3 shadow-none"
                 value={cliente}
-                onChange={(e) => setCliente(e.target.value)}
+                disabled={cargandoDatos}
+                onChange={(e) => {
+                  setCliente(e.target.value)
+                  // cristian: limpiamos la mascota elegida al cambiar de cliente
+                  setMascota('')
+                }}
                 required
               >
                 <option value="" disabled>
-                  Seleccionar cliente...
+                  {cargandoDatos
+                    ? 'Cargando clientes...'
+                    : 'Seleccionar cliente...'}
                 </option>
-                <option value="1">
-                  María García López (maria.garcia@email.com)
-                </option>
-                <option value="2">
-                  Carlos Rodríguez Silva (carlos.rod@email.com)
-                </option>
-                <option value="3">
-                  Ana Martínez Torres (ana.martinez@email.com)
-                </option>
-                <option value="4">
-                  Luis Hernández Pérez (luis.hd@email.com)
-                </option>
+                {clientes.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.nombre} ({c.correo})
+                  </option>
+                ))}
               </select>
             </div>
           )}
@@ -89,16 +209,23 @@ export default function NuevaCitaPage() {
             <select
               className="form-select border rounded-3 shadow-none"
               value={mascota}
+              disabled={cargandoDatos || (!esCliente && !cliente)}
               onChange={(e) => setMascota(e.target.value)}
               required
             >
               <option value="" disabled>
-                Seleccionar mascota...
+                {!esCliente && !cliente
+                  ? 'Primero selecciona un cliente...'
+                  : mascotasDisponibles.length === 0
+                    ? 'No hay mascotas registradas para este cliente'
+                    : 'Seleccionar mascota...'}
               </option>
-              <option value="1">Luna (Perro - Golden Retriever)</option>
-              <option value="2">Mimi (Gato - Persa)</option>
-              <option value="3">Rocky (Perro - Mestizo)</option>
-              <option value="4">Max (Perro - Poodle)</option>
+              {mascotasDisponibles.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.nombre} ({m.especie}
+                  {m.raza ? ` - ${m.raza}` : ''})
+                </option>
+              ))}
             </select>
           </div>
 
@@ -110,16 +237,18 @@ export default function NuevaCitaPage() {
             <select
               className="form-select border rounded-3 shadow-none"
               value={servicio}
+              disabled={cargandoDatos}
               onChange={(e) => setServicio(e.target.value)}
               required
             >
               <option value="" disabled>
                 Seleccionar servicio...
               </option>
-              <option value="1">Consulta General</option>
-              <option value="2">Vacunación</option>
-              <option value="3">Peluquería</option>
-              <option value="4">Baño y Grooming</option>
+              {servicios.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.nombre}
+                </option>
+              ))}
             </select>
           </div>
 
@@ -137,16 +266,16 @@ export default function NuevaCitaPage() {
               <option value="" disabled>
                 Seleccionar profesional...
               </option>
-              <option value="1">
-                Dr. Alejandro Rivas (Medicina General)
-              </option>
-              <option value="2">Dra. Valentina Suárez (Cirugía)</option>
-              <option value="3">Marcos Delgado (Estética Canina)</option>
+              {profesionales.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.nombre} ({p.especialidad})
+                </option>
+              ))}
             </select>
           </div>
 
           {/* Fecha y Hora */}
-          <div className="row g-2 mb-4">
+          <div className="row g-2 mb-3">
             <div className="col-6">
               <label className="form-label text-uppercase text-secondary fw-bold sicvet-inline-style-008">
                 FECHA
@@ -154,6 +283,7 @@ export default function NuevaCitaPage() {
               <input
                 type="date"
                 className="form-control border rounded-3 shadow-none"
+                min={fechaHoy()}
                 value={fecha}
                 onChange={(e) => setFecha(e.target.value)}
                 required
@@ -182,12 +312,27 @@ export default function NuevaCitaPage() {
             </div>
           </div>
 
+          {/* cristian: campo opcional de notas para el motivo de consulta */}
+          <div className="mb-4">
+            <label className="form-label text-uppercase text-secondary fw-bold sicvet-inline-style-008">
+              MOTIVO / NOTAS (OPCIONAL)
+            </label>
+            <input
+              type="text"
+              className="form-control border rounded-3 shadow-none"
+              placeholder="Ej. Control general o síntomas..."
+              value={notas}
+              onChange={(e) => setNotas(e.target.value)}
+            />
+          </div>
+
           {/* Botón Submit */}
           <button
             type="submit"
+            disabled={guardando || cargandoDatos}
             className="btn btn-primary w-100 rounded-pill py-2 fw-medium"
           >
-            Agendar Cita
+            {guardando ? 'Agendando...' : 'Agendar Cita'}
           </button>
         </form>
       </div>
@@ -205,14 +350,14 @@ export default function NuevaCitaPage() {
           </div>
           <h5 className="fw-bold text-dark mb-2">¡Cita asignada!</h5>
           <p className="text-muted small mb-4">
-            La cita se ha confirmado correctamente.
+            La cita se ha registrado correctamente y ya aparece en el historial.
           </p>
           <button
             type="button"
             className="btn btn-primary w-100 rounded-3 fw-semibold py-2"
             onClick={aceptarConfirmacion}
           >
-            Aceptar
+            Ver en historial
           </button>
         </div>
       </BootstrapModal>

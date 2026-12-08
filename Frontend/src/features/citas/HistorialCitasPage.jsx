@@ -1,140 +1,111 @@
 // ============================================================
 // PANTALLA DE HISTORIAL DE CITAS / MIS CITAS
 // ============================================================
-// - Si entra un Cliente: ve sus próximas citas (para reprogramar o cancelar)
-//   y abajo su historial de citas pasadas.
-// - Si entra el personal: ve una tabla con buscador, filtro por fecha
-//   y botones para filtrar por estado.
+// - Si entra un Cliente: consulta sus citas reales en GET /api/citas,
+//   permite reprogramar (PUT /api/citas/:id) o cancelar (PATCH).
+// - Si entra el personal (Admin / Recepcionista / Profesional):
+//   muestra todas las citas reales compartidas en el servidor.
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { toast } from 'sonner'
 import BootstrapModal from '../../components/ui/BootstrapModal'
 import { useAuth } from '../../context/auth-context'
+import { api } from '../../lib/api'
 import { ROLES } from '../../lib/roles'
-
-// Citas de ejemplo para la vista del cliente.
-const CITAS_CLIENTE_INICIALES = [
-  {
-    id: 1,
-    mascota: 'Mimi',
-    servicio: 'Vacunación',
-    fecha: '2025-07-01',
-    hora: '10:30',
-    profesional: 'Dra. Valentina Suárez',
-    estado: 'Pendiente',
-  },
-  {
-    id: 2,
-    mascota: 'Luna',
-    servicio: 'Peluquería',
-    fecha: '2025-07-03',
-    hora: '10:00',
-    profesional: 'Marcos Delgado',
-    estado: 'Pendiente',
-  },
-  {
-    id: 3,
-    mascota: 'Luna',
-    servicio: 'Consulta General',
-    fecha: '2025-07-01',
-    hora: '09:00',
-    profesional: 'Dr. Alejandro Rivas',
-    estado: 'Completada',
-  },
-]
-
-const CITAS_ADMIN_INICIALES = [
-  {
-    id: 1,
-    cliente: 'María García',
-    mascota: 'Luna · Perro',
-    personal: 'Dr. Alejandro Rivas',
-    iniciales: 'DA',
-    servicio: 'Consulta General',
-    fecha: '2025-07-01',
-    hora: '09:00',
-    estado: 'Completada',
-  },
-  {
-    id: 2,
-    cliente: 'María García',
-    mascota: 'Mimi · Gato',
-    personal: 'Dra. Valentina Suárez',
-    iniciales: 'DV',
-    servicio: 'Vacunación',
-    fecha: '2025-07-01',
-    hora: '10:30',
-    estado: 'Pendiente',
-  },
-  {
-    id: 3,
-    cliente: 'Carlos Rodríguez',
-    mascota: 'Rocky · Perro',
-    personal: 'Marcos Delgado',
-    iniciales: 'MD',
-    servicio: 'Peluquería',
-    fecha: '2025-07-01',
-    hora: '11:00',
-    estado: 'Pendiente',
-  },
-  {
-    id: 4,
-    cliente: 'Ana Martínez',
-    mascota: 'Coco · Perro',
-    personal: 'Dr. Alejandro Rivas',
-    iniciales: 'DA',
-    servicio: 'Consulta General',
-    fecha: '2025-07-01',
-    hora: '14:00',
-    estado: 'Cancelada',
-  },
-  {
-    id: 5,
-    cliente: 'Luis Hernández',
-    mascota: 'Max · Perro',
-    personal: 'Dra. Valentina Suárez',
-    iniciales: 'DV',
-    servicio: 'Baño y Grooming',
-    fecha: '2025-07-01',
-    hora: '15:30',
-    estado: 'Reprogramada',
-  },
-]
 
 const FILTROS_ESTADO = [
   { etiqueta: 'Todas', valor: 'Todas' },
-  { etiqueta: 'Pendientes', valor: 'Pendiente' },
-  { etiqueta: 'Completadas', valor: 'Completada' },
-  { etiqueta: 'Canceladas', valor: 'Cancelada' },
-  { etiqueta: 'Reprogramadas', valor: 'Reprogramada' },
+  { etiqueta: 'Pendientes', valor: 'pendiente' },
+  { etiqueta: 'Confirmadas', valor: 'confirmada' },
+  { etiqueta: 'Completadas', valor: 'completada' },
+  { etiqueta: 'Canceladas', valor: 'cancelada' },
 ]
 
+function etiquetaEstado(estado) {
+  if (!estado) return 'Pendiente'
+  const limpio = String(estado).toLowerCase()
+  return limpio.charAt(0).toUpperCase() + limpio.slice(1)
+}
+
 function claseBadgeEstado(estado) {
-  switch (estado) {
-    case 'Completada':
+  switch (String(estado || '').toLowerCase()) {
+    case 'completada':
       return 'bg-success-subtle text-success'
-    case 'Pendiente':
+    case 'pendiente':
       return 'bg-primary-subtle text-primary'
-    case 'Cancelada':
+    case 'confirmada':
+      return 'bg-info-subtle text-info'
+    case 'cancelada':
       return 'bg-danger-subtle text-danger'
-    case 'Reprogramada':
+    case 'reprogramada':
       return 'bg-warning-subtle text-warning-emphasis'
     default:
       return 'bg-secondary-subtle text-secondary'
   }
 }
 
+function mapearCitaServidor(c) {
+  const mascotaNombre = c.mascota?.nombre || 'Mascota'
+  const mascotaEspecie = c.mascota?.especie ? ` · ${c.mascota.especie}` : ''
+
+  return {
+    id: c.id,
+    cliente: c.cliente?.nombre || 'Cliente',
+    mascota: mascotaNombre,
+    mascotaDetalle: `${mascotaNombre}${mascotaEspecie}`,
+    personal: c.profesional?.nombre || 'Profesional asignado',
+    servicio: c.servicio?.nombre || 'Servicio',
+    fecha: c.fecha,
+    hora: c.hora ? String(c.hora).slice(0, 5) : '09:00',
+    estado: String(c.estado || 'pendiente').toLowerCase(),
+    // cristian: incluimos las notas/motivo guardados en el backend
+    notas: c.notas || '',
+  }
+}
+
 function MisCitasCliente() {
-  const [citas, setCitas] = useState(CITAS_CLIENTE_INICIALES)
+  const navigate = useNavigate()
+  const [citas, setCitas] = useState([])
+  const [cargando, setCargando] = useState(true)
   const [citaReprogramar, setCitaReprogramar] = useState(null)
   const [nuevaFecha, setNuevaFecha] = useState('')
   const [nuevaHora, setNuevaHora] = useState('09:00')
+  const [guardando, setGuardando] = useState(false)
+
+  useEffect(() => {
+    let activo = true
+
+    async function cargarMisCitas() {
+      try {
+        const respuesta = await api.get('/citas')
+        if (activo) {
+          const lista = (respuesta.datos?.citas || []).map(mapearCitaServidor)
+          setCitas(lista)
+        }
+      } catch (error) {
+        if (activo) {
+          toast.error(error.message || 'No se pudieron cargar tus citas')
+        }
+      } finally {
+        if (activo) {
+          setCargando(false)
+        }
+      }
+    }
+
+    cargarMisCitas()
+
+    return () => {
+      activo = false
+    }
+  }, [])
 
   const proximas = citas.filter(
-    (c) => c.estado === 'Pendiente' || c.estado === 'Reprogramada',
+    (c) => c.estado === 'pendiente' || c.estado === 'confirmada',
   )
   const historial = citas.filter(
-    (c) => c.estado === 'Completada' || c.estado === 'Cancelada',
+    (c) => c.estado === 'completada' || c.estado === 'cancelada',
   )
 
   function abrirReprogramar(cita) {
@@ -143,28 +114,62 @@ function MisCitasCliente() {
     setNuevaHora(cita.hora)
   }
 
-  function confirmarReprogramacion() {
+  async function confirmarReprogramacion() {
     if (!citaReprogramar) return
-    setCitas((prev) =>
-      prev.map((c) =>
-        c.id === citaReprogramar.id
-          ? { ...c, fecha: nuevaFecha, hora: nuevaHora, estado: 'Reprogramada' }
-          : c,
-      ),
-    )
-    setCitaReprogramar(null)
-    toast.success('Cita reprogramada')
+    setGuardando(true)
+    try {
+      const respuesta = await api.put(`/citas/${citaReprogramar.id}`, {
+        fecha: nuevaFecha,
+        hora: nuevaHora,
+      })
+      const actualizada = respuesta.datos?.cita
+        ? mapearCitaServidor(respuesta.datos.cita)
+        : { ...citaReprogramar, fecha: nuevaFecha, hora: nuevaHora }
+
+      setCitas((prev) =>
+        prev.map((c) => (c.id === citaReprogramar.id ? actualizada : c)),
+      )
+      setCitaReprogramar(null)
+      toast.success('Cita reprogramada correctamente')
+    } catch (error) {
+      toast.error(error.message || 'No se pudo reprogramar la cita')
+    } finally {
+      setGuardando(false)
+    }
   }
 
-  function cancelarCita(id) {
-    setCitas((prev) =>
-      prev.map((c) => (c.id === id ? { ...c, estado: 'Cancelada' } : c)),
+  async function cancelarCita(id) {
+    try {
+      await api.patch(`/citas/${id}/estado`, { estado: 'cancelada' })
+      setCitas((prev) =>
+        prev.map((c) => (c.id === id ? { ...c, estado: 'cancelada' } : c)),
+      )
+      toast.success('Cita cancelada')
+    } catch (error) {
+      toast.error(error.message || 'No se pudo cancelar la cita')
+    }
+  }
+
+  if (cargando) {
+    return (
+      <div className="card border-0 shadow-sm p-4 rounded-4 text-center text-muted">
+        Cargando tus citas...
+      </div>
     )
-    toast.success('Cita cancelada')
   }
 
   return (
     <div>
+      <div className="d-flex justify-content-end mb-3">
+        <button
+          type="button"
+          onClick={() => navigate('/citas/nueva')}
+          className="btn btn-primary btn-sm rounded-pill px-3 fw-medium"
+        >
+          <i className="bi bi-plus-lg me-1" /> Nueva Cita
+        </button>
+      </div>
+
       {/* PRÓXIMAS CITAS */}
       <h6 className="text-muted text-uppercase fw-bold mb-3 sicvet-inline-style-008">
         PRÓXIMAS CITAS
@@ -195,13 +200,20 @@ function MisCitasCliente() {
                   </span>
                 </div>
                 <p className="text-muted small mb-0">
-                  <i className="bi bi-person me-1" /> {cita.profesional}
+                  <i className="bi bi-person me-1" /> {cita.personal}
                 </p>
+                {/* cristian: mostramos las notas en próximas citas si existen */}
+                {cita.notas && (
+                  <p className="text-muted small mt-2 mb-0">
+                    <i className="bi bi-chat-left-text me-1" />{' '}
+                    <strong>Notas:</strong> {cita.notas}
+                  </p>
+                )}
               </div>
               <span
                 className={`badge ${claseBadgeEstado(cita.estado)} rounded-pill px-3 py-2`}
               >
-                {cita.estado}
+                {etiquetaEstado(cita.estado)}
               </span>
             </div>
             <div className="d-flex align-items-center gap-3 mt-4">
@@ -229,34 +241,47 @@ function MisCitasCliente() {
         HISTORIAL
       </h6>
 
-      <div className="d-flex flex-column gap-3">
-        {historial.map((cita) => (
-          <div key={cita.id} className="card border-0 shadow-sm p-4 rounded-4">
-            <div className="d-flex justify-content-between align-items-start">
-              <div>
-                <h6 className="fw-bold mb-0">{cita.mascota}</h6>
-                <p className="text-muted small mb-3">{cita.servicio}</p>
-                <div className="d-flex gap-4 text-muted small mb-2">
-                  <span>
-                    <i className="bi bi-calendar me-1" /> {cita.fecha}
-                  </span>
-                  <span>
-                    <i className="bi bi-clock me-1" /> {cita.hora}
-                  </span>
+      {historial.length === 0 ? (
+        <div className="card border-0 shadow-sm p-4 rounded-4 text-muted small">
+          Aún no tienes citas en tu historial.
+        </div>
+      ) : (
+        <div className="d-flex flex-column gap-3">
+          {historial.map((cita) => (
+            <div key={cita.id} className="card border-0 shadow-sm p-4 rounded-4">
+              <div className="d-flex justify-content-between align-items-start">
+                <div>
+                  <h6 className="fw-bold mb-0">{cita.mascota}</h6>
+                  <p className="text-muted small mb-3">{cita.servicio}</p>
+                  <div className="d-flex gap-4 text-muted small mb-2">
+                    <span>
+                      <i className="bi bi-calendar me-1" /> {cita.fecha}
+                    </span>
+                    <span>
+                      <i className="bi bi-clock me-1" /> {cita.hora}
+                    </span>
+                  </div>
+                  <p className="text-muted small mb-0">
+                    <i className="bi bi-person me-1" /> {cita.personal}
+                  </p>
+                  {/* cristian: mostramos las notas en el historial del cliente si existen */}
+                  {cita.notas && (
+                    <p className="text-muted small mt-2 mb-0">
+                      <i className="bi bi-chat-left-text me-1" />{' '}
+                      <strong>Notas:</strong> {cita.notas}
+                    </p>
+                  )}
                 </div>
-                <p className="text-muted small mb-0">
-                  <i className="bi bi-person me-1" /> {cita.profesional}
-                </p>
+                <span
+                  className={`badge ${claseBadgeEstado(cita.estado)} rounded-pill px-3 py-2`}
+                >
+                  {etiquetaEstado(cita.estado)}
+                </span>
               </div>
-              <span
-                className={`badge ${claseBadgeEstado(cita.estado)} rounded-pill px-3 py-2`}
-              >
-                {cita.estado}
-              </span>
             </div>
-          </div>
-        ))}
-      </div>
+          ))}
+        </div>
+      )}
 
       {/* MODAL REPROGRAMAR */}
       <BootstrapModal
@@ -294,6 +319,7 @@ function MisCitasCliente() {
                 value={nuevaHora}
                 onChange={(e) => setNuevaHora(e.target.value)}
               >
+                <option value="08:00">08:00 AM</option>
                 <option value="09:00">09:00 AM</option>
                 <option value="10:30">10:30 AM</option>
                 <option value="11:00">11:00 AM</option>
@@ -313,10 +339,11 @@ function MisCitasCliente() {
           </button>
           <button
             type="button"
+            disabled={guardando}
             className="btn btn-primary rounded-pill px-4 flex-grow-1 fw-medium"
             onClick={confirmarReprogramacion}
           >
-            Confirmar
+            {guardando ? 'Guardando...' : 'Confirmar'}
           </button>
         </div>
       </BootstrapModal>
@@ -324,20 +351,64 @@ function MisCitasCliente() {
   )
 }
 
-function HistorialPersonal() {
+function HistorialPersonal({ rol }) {
+  const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
+  const estadoInicial = searchParams.get('estado') || 'Todas'
+
+  const [citas, setCitas] = useState([])
+  const [cargando, setCargando] = useState(true)
   const [busqueda, setBusqueda] = useState('')
   const [fecha, setFecha] = useState('')
-  const [estadoFiltro, setEstadoFiltro] = useState('Todas')
+  const [estadoFiltro, setEstadoFiltro] = useState(estadoInicial)
 
-  const filtradas = CITAS_ADMIN_INICIALES.filter((c) => {
-    if (estadoFiltro !== 'Todas' && c.estado !== estadoFiltro) return false
+  const puedeCrear = [ROLES.ADMINISTRADOR, ROLES.RECEPCIONISTA].includes(rol)
+
+  useEffect(() => {
+    let activo = true
+
+    async function cargarCitas() {
+      try {
+        const respuesta = await api.get('/citas')
+        if (activo) {
+          const lista = (respuesta.datos?.citas || []).map(mapearCitaServidor)
+          setCitas(lista)
+        }
+      } catch (error) {
+        if (activo) {
+          toast.error(error.message || 'No se pudo cargar el historial de citas')
+        }
+      } finally {
+        if (activo) {
+          setCargando(false)
+        }
+      }
+    }
+
+    cargarCitas()
+
+    return () => {
+      activo = false
+    }
+  }, [])
+
+  const filtradas = citas.filter((c) => {
+    if (
+      estadoFiltro !== 'Todas' &&
+      c.estado !== String(estadoFiltro).toLowerCase()
+    ) {
+      return false
+    }
     if (fecha && c.fecha !== fecha) return false
     const q = busqueda.trim().toLowerCase()
     if (!q) return true
     return (
       c.cliente.toLowerCase().includes(q) ||
-      c.mascota.toLowerCase().includes(q) ||
-      c.personal.toLowerCase().includes(q)
+      c.mascotaDetalle.toLowerCase().includes(q) ||
+      c.personal.toLowerCase().includes(q) ||
+      c.servicio.toLowerCase().includes(q) ||
+      // cristian: permitimos buscar también por el texto de las notas
+      c.notas.toLowerCase().includes(q)
     )
   })
 
@@ -353,19 +424,31 @@ function HistorialPersonal() {
             <input
               type="text"
               className="form-control border-0 shadow-none bg-transparent"
-              placeholder="Buscar por cliente, mascota o personal..."
+              placeholder="Buscar por cliente, mascota, servicio o notas..."
               value={busqueda}
               onChange={(e) => setBusqueda(e.target.value)}
             />
           </div>
 
-          <div className="bg-white rounded-3 shadow-sm px-3 py-2 border-0 w-100 w-md-auto text-center">
-            <input
-              type="date"
-              className="border-0 bg-transparent text-muted small fw-medium shadow-none"
-              value={fecha}
-              onChange={(e) => setFecha(e.target.value)}
-            />
+          <div className="d-flex align-items-center gap-2 w-100 w-md-auto">
+            <div className="bg-white rounded-3 shadow-sm px-3 py-2 border-0 text-center flex-grow-1">
+              <input
+                type="date"
+                className="border-0 bg-transparent text-muted small fw-medium shadow-none"
+                value={fecha}
+                onChange={(e) => setFecha(e.target.value)}
+              />
+            </div>
+
+            {puedeCrear && (
+              <button
+                type="button"
+                onClick={() => navigate('/citas/nueva')}
+                className="btn btn-primary rounded-pill px-3 py-2 fw-medium text-nowrap"
+              >
+                <i className="bi bi-plus-lg me-1" /> Nueva Cita
+              </button>
+            )}
           </div>
         </div>
 
@@ -389,43 +472,68 @@ function HistorialPersonal() {
 
       {/* Contenedor Tabla */}
       <div className="card border-0 shadow-sm rounded-4 p-3">
-        <div className="table-responsive">
-          <table className="table table-borderless align-middle mb-0">
-            <thead>
-              <tr className="text-muted text-uppercase sicvet-inline-style-008">
-                <th>CLIENTE / MASCOTA</th>
-                <th>PERSONAL</th>
-                <th>SERVICIO</th>
-                <th>FECHA / HORA</th>
-                <th className="text-end pe-3">ESTADO</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filtradas.map((cita) => (
-                <tr key={cita.id}>
-                  <td>
-                    <strong>{cita.cliente}</strong>
-                    <br />
-                    <small className="text-muted">{cita.mascota}</small>
-                  </td>
-                  <td>{cita.personal}</td>
-                  <td>{cita.servicio}</td>
-                  <td>
-                    {cita.fecha}{' '}
-                    <small className="text-muted">{cita.hora}</small>
-                  </td>
-                  <td className="text-end pe-3">
-                    <span
-                      className={`badge ${claseBadgeEstado(cita.estado)} rounded-pill px-3 py-2`}
-                    >
-                      {cita.estado}
-                    </span>
-                  </td>
+        {cargando ? (
+          <div className="text-center text-muted py-4">
+            Cargando historial de citas...
+          </div>
+        ) : (
+          <div className="table-responsive">
+            <table className="table table-borderless align-middle mb-0">
+              <thead>
+                <tr className="text-muted text-uppercase sicvet-inline-style-008">
+                  <th>CLIENTE / MASCOTA</th>
+                  <th>PERSONAL</th>
+                  <th>SERVICIO / NOTAS</th>
+                  <th>FECHA / HORA</th>
+                  <th className="text-end pe-3">ESTADO</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody>
+                {filtradas.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="text-center text-muted py-4">
+                      No hay citas registradas con los filtros seleccionados.
+                    </td>
+                  </tr>
+                ) : (
+                  filtradas.map((cita) => (
+                    <tr key={cita.id}>
+                      <td>
+                        <strong>{cita.cliente}</strong>
+                        <br />
+                        <small className="text-muted">
+                          {cita.mascotaDetalle}
+                        </small>
+                      </td>
+                      <td>{cita.personal}</td>
+                      <td>
+                        {/* cristian: mostramos el servicio y debajo las notas si fueron registradas */}
+                        <span>{cita.servicio}</span>
+                        {cita.notas && (
+                          <small className="text-muted d-block">
+                            <i className="bi bi-chat-left-text me-1" />
+                            {cita.notas}
+                          </small>
+                        )}
+                      </td>
+                      <td>
+                        {cita.fecha}{' '}
+                        <small className="text-muted">{cita.hora}</small>
+                      </td>
+                      <td className="text-end pe-3">
+                        <span
+                          className={`badge ${claseBadgeEstado(cita.estado)} rounded-pill px-3 py-2`}
+                        >
+                          {etiquetaEstado(cita.estado)}
+                        </span>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
     </div>
   )
@@ -438,5 +546,5 @@ export default function HistorialCitasPage() {
     return <MisCitasCliente />
   }
 
-  return <HistorialPersonal />
+  return <HistorialPersonal rol={usuario?.rol} />
 }

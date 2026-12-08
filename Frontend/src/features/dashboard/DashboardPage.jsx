@@ -2,10 +2,12 @@
 // PANTALLA PRINCIPAL (DASHBOARD)
 // ============================================================
 // Muestra los filtros de tiempo (Hoy, Semana, Mes...), las 6
-// tarjetas con los números importantes y la lista de citas de hoy.
-// Cambia un poco el estilo si entra el Administrador o la Recepcionista.
+// tarjetas interactivas con los números importantes y la lista
+// de citas de hoy.
 
 import { useEffect, useState } from 'react'
+// cristian: importamos useNavigate para redirigir al hacer clic en las cards
+import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../../context/auth-context'
 import { fechaHoy, iniciales, inicioMesActual } from '../../lib/formatters'
 import { ROLES } from '../../lib/roles'
@@ -111,6 +113,10 @@ function rangoParaPeriodo(periodo) {
 
 export default function DashboardPage() {
   const { usuario } = useAuth()
+  // cristian: hook de navegación y estado para resaltar la card activa al pasar el cursor
+  const navigate = useNavigate()
+  const [cardHover, setCardHover] = useState(null)
+
   const esRecepcionista = usuario?.rol === ROLES.RECEPCIONISTA
   const esCliente = usuario?.rol === ROLES.CLIENTE
 
@@ -143,6 +149,7 @@ export default function DashboardPage() {
     }
   }
 
+  // cristian: cada tarjeta incluye su ruta de destino y filtro de estado
   const tarjetas = esCliente
     ? [
         {
@@ -153,6 +160,7 @@ export default function DashboardPage() {
           deltaClase: 'bg-success-subtle text-success',
           valor: resumen?.totalMascotas ?? 2,
           etiqueta: 'Mis Mascotas',
+          ruta: '/mascotas',
         },
         {
           icono: 'bi-calendar-event',
@@ -160,8 +168,9 @@ export default function DashboardPage() {
           borde: 'border-primary',
           delta: '+5%',
           deltaClase: 'bg-success-subtle text-success',
-          valor: resumen?.pendientes ?? 2,
+          valor: resumen ? resumen.pendientes + resumen.confirmadas : 2,
           etiqueta: 'Citas Programadas',
+          ruta: '/citas?estado=pendiente',
         },
         {
           icono: 'bi-check-circle',
@@ -171,6 +180,7 @@ export default function DashboardPage() {
           deltaClase: 'bg-success-subtle text-success',
           valor: resumen?.completadasPeriodo ?? 1,
           etiqueta: 'Citas Completadas',
+          ruta: '/citas?estado=completada',
         },
       ]
     : [
@@ -182,6 +192,7 @@ export default function DashboardPage() {
           deltaClase: 'bg-success-subtle text-success',
           valor: resumen?.totalClientes ?? 6,
           etiqueta: 'Clientes Registrados',
+          ruta: '/clientes',
         },
         {
           icono: 'bi-heart-pulse',
@@ -191,6 +202,7 @@ export default function DashboardPage() {
           deltaClase: 'bg-success-subtle text-success',
           valor: resumen?.totalMascotas ?? 8,
           etiqueta: 'Mascotas Registradas',
+          ruta: '/mascotas',
         },
         {
           icono: 'bi-calendar-event',
@@ -200,6 +212,7 @@ export default function DashboardPage() {
           deltaClase: 'bg-success-subtle text-success',
           valor: resumen ? resumen.pendientes + resumen.confirmadas : 10,
           etiqueta: 'Citas Programadas',
+          ruta: '/citas?estado=pendiente',
         },
         {
           icono: 'bi-check-circle',
@@ -209,6 +222,7 @@ export default function DashboardPage() {
           deltaClase: 'bg-success-subtle text-success',
           valor: resumen?.completadasPeriodo ?? 3,
           etiqueta: 'Citas Completadas',
+          ruta: '/citas?estado=completada',
         },
         {
           icono: 'bi-x-circle',
@@ -216,8 +230,10 @@ export default function DashboardPage() {
           borde: 'border-danger',
           delta: '-3%',
           deltaClase: 'bg-danger-subtle text-danger',
-          valor: 1,
+          // cristian: conectado al conteo real del backend en lugar de dejar 1 fijo
+          valor: resumen?.porEstado?.cancelada ?? 1,
           etiqueta: 'Citas Canceladas',
+          ruta: '/citas?estado=cancelada',
         },
         {
           icono: 'bi-arrow-repeat',
@@ -225,8 +241,10 @@ export default function DashboardPage() {
           borde: 'border-warning',
           delta: '+2%',
           deltaClase: 'bg-success-subtle text-success',
-          valor: 1,
+          // cristian: usa dato real si existe en el backend o 0 cuando el servidor responde
+          valor: resumen ? (resumen.porEstado?.reprogramada ?? 0) : 1,
           etiqueta: 'Reprogramadas',
+          ruta: '/citas?estado=reprogramada',
         },
       ]
 
@@ -316,54 +334,86 @@ export default function DashboardPage() {
         </div>
       )}
 
-      {/* LAS 6 TARJETAS DE MÉTRICAS */}
+      {/* LAS 6 TARJETAS DE MÉTRICAS INTERACTIVAS */}
       <div className="row g-3 mb-4">
-        {tarjetas.map((t) => (
-          <div
-            key={t.etiqueta}
-            className={esRecepcionista ? 'col-12 col-md-6 col-xl-4' : 'col-md-4'}
-          >
+        {tarjetas.map((t) => {
+          // cristian: detectamos si el cursor está sobre esta tarjeta para animarla
+          const estaHover = cardHover === t.etiqueta
+
+          return (
             <div
-              className={`card border-0 shadow-sm p-3 rounded-4 ${
-                esRecepcionista ? 'h-100' : ''
-              }`}
+              key={t.etiqueta}
+              className={esRecepcionista ? 'col-12 col-md-6 col-xl-4' : 'col-md-4'}
             >
+              {/* cristian: tarjeta clickable con soporte de teclado y efecto hover */}
               <div
-                className={`d-flex justify-content-between align-items-start ${
-                  esRecepcionista ? 'mb-2' : ''
-                }`}
+                role="button"
+                tabIndex={0}
+                onClick={() => navigate(t.ruta)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault()
+                    navigate(t.ruta)
+                  }
+                }}
+                onMouseEnter={() => setCardHover(t.etiqueta)}
+                onMouseLeave={() => setCardHover(null)}
+                style={{
+                  cursor: 'pointer',
+                  transform: estaHover ? 'translateY(-4px)' : 'translateY(0)',
+                  transition: 'transform 0.18s ease, box-shadow 0.18s ease',
+                }}
+                className={`card border-0 p-3 rounded-4 ${
+                  estaHover ? 'shadow' : 'shadow-sm'
+                } ${esRecepcionista ? 'h-100' : ''}`}
               >
                 <div
-                  className={`${t.bgIcono} rounded-circle d-flex align-items-center justify-content-center sicvet-inline-style-007`}
-                >
-                  <i className={`bi ${t.icono} fs-5`} />
-                </div>
-                <span
-                  className={`badge ${t.deltaClase} ${
-                    esRecepcionista ? 'rounded-pill fw-semibold' : ''
+                  className={`d-flex justify-content-between align-items-start ${
+                    esRecepcionista ? 'mb-2' : ''
                   }`}
                 >
-                  {t.delta}
-                </span>
-              </div>
-
-              {esRecepcionista ? (
-                <>
-                  <h2 className="fw-bold mb-0">{t.valor}</h2>
-                  <small className="text-muted fw-medium">{t.etiqueta}</small>
                   <div
-                    className={`border-bottom ${t.borde} border-2 opacity-50 mt-3`}
-                  />
-                </>
-              ) : (
-                <>
-                  <h3 className="fw-bold mt-2 mb-0">{t.valor}</h3>
-                  <small className="text-muted">{t.etiqueta}</small>
-                </>
-              )}
+                    className={`${t.bgIcono} rounded-circle d-flex align-items-center justify-content-center sicvet-inline-style-007`}
+                  >
+                    <i className={`bi ${t.icono} fs-5`} />
+                  </div>
+                  <span
+                    className={`badge ${t.deltaClase} ${
+                      esRecepcionista ? 'rounded-pill fw-semibold' : ''
+                    }`}
+                  >
+                    {t.delta}
+                  </span>
+                </div>
+
+                {esRecepcionista ? (
+                  <>
+                    <h2 className="fw-bold mb-0">{t.valor}</h2>
+                    <div className="d-flex justify-content-between align-items-center">
+                      <small className="text-muted fw-medium">{t.etiqueta}</small>
+                      <small className="text-primary fw-semibold">
+                        Ver <i className="bi bi-arrow-right-short" />
+                      </small>
+                    </div>
+                    <div
+                      className={`border-bottom ${t.borde} border-2 opacity-50 mt-3`}
+                    />
+                  </>
+                ) : (
+                  <>
+                    <h3 className="fw-bold mt-2 mb-0">{t.valor}</h3>
+                    <div className="d-flex justify-content-between align-items-center">
+                      <small className="text-muted">{t.etiqueta}</small>
+                      <small className="text-primary fw-semibold">
+                        Ver <i className="bi bi-arrow-right-short" />
+                      </small>
+                    </div>
+                  </>
+                )}
+              </div>
             </div>
-          </div>
-        ))}
+          )
+        })}
       </div>
 
       {/* CITAS DE HOY */}
@@ -371,7 +421,9 @@ export default function DashboardPage() {
         <div className="d-flex justify-content-between align-items-center mb-4">
           <h6 className="fw-bold mb-0">
             Citas de Hoy —{' '}
-            <span className="text-muted fw-normal">1 Julio 2025</span>
+            <span className="text-muted fw-normal">
+              {resumen?.hoy || fechaHoy()}
+            </span>
           </h6>
           <span className="badge bg-light text-secondary border px-3 py-2 rounded-pill">
             {citasHoy.length} citas
@@ -383,6 +435,8 @@ export default function DashboardPage() {
             {citasHoy.map((cita, idx) => (
               <div
                 key={cita.id}
+                onClick={() => navigate('/citas')}
+                style={{ cursor: 'pointer' }}
                 className={`d-flex flex-column flex-sm-row justify-content-between align-items-sm-center gap-2 ${
                   idx < citasHoy.length - 1 ? 'pb-3 border-bottom' : ''
                 }`}
@@ -419,10 +473,14 @@ export default function DashboardPage() {
           </div>
         ) : (
           <div className="table-responsive">
-            <table className="table table-borderless align-middle mb-0">
+            <table className="table table-hover table-borderless align-middle mb-0">
               <tbody>
                 {citasHoy.map((cita) => (
-                  <tr key={cita.id}>
+                  <tr
+                    key={cita.id}
+                    onClick={() => navigate('/citas')}
+                    style={{ cursor: 'pointer' }}
+                  >
                     <td className="fw-bold text-primary pe-4 sicvet-inline-style-015">
                       {cita.hora}
                     </td>
